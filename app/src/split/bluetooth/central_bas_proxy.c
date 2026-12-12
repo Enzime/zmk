@@ -42,19 +42,32 @@ static ssize_t read_blvl(struct bt_conn *conn, const struct bt_gatt_attr *attr, 
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &level, sizeof(uint8_t));
 }
 
+// Battery Level Status: no optional fields, and a power state of "battery present" with an
+// unknown charge state, as the central can't tell whether a peripheral is charging
+static ssize_t read_blvl_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                                uint16_t len, uint16_t offset) {
+    const uint8_t value[3] = {0x00, 0x01, 0x00};
+
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
+}
+
+static void blvl_status_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {
+    ARG_UNUSED(attr);
+    ARG_UNUSED(value);
+}
+
 static const struct bt_gatt_cpf aux_level_cpf = {
     .format = 0x04, // uint8
     .exponent = 0x0,
     .unit = 0x27AD,        // Percentage
     .name_space = 0x01,    // Bluetooth SIG
-    .description = 0x0108, // "auxiliary"
+    .description = 0x010E, // "right"
 };
 
-#define PERIPH_CUD_(x) "Peripheral " #x
-#define PERIPH_CUD(x) PERIPH_CUD_(x)
+#define PERIPH_CUD(x) "Right"
 
 // How many GATT attributes each battery level adds to our service
-#define PERIPH_BATT_LEVEL_ATTR_COUNT 5
+#define PERIPH_BATT_LEVEL_ATTR_COUNT 8
 // The second generated attribute is the one used to send GATT notifications
 #define PERIPH_BATT_LEVEL_ATTR_NOTIFY_IDX 1
 
@@ -62,7 +75,11 @@ static const struct bt_gatt_cpf aux_level_cpf = {
     BT_GATT_CHARACTERISTIC(BT_UUID_BAS_BATTERY_LEVEL, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,     \
                            BT_GATT_PERM_READ, read_blvl, NULL, ((uint8_t[]){i})),                  \
         BT_GATT_CCC(blvl_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),                 \
-        BT_GATT_CPF(&aux_level_cpf), BT_GATT_CUD(PERIPH_CUD(i), BT_GATT_PERM_READ),
+        BT_GATT_CPF(&aux_level_cpf), BT_GATT_CUD(PERIPH_CUD(i), BT_GATT_PERM_READ),               \
+        BT_GATT_CHARACTERISTIC(BT_UUID_BAS_BATTERY_LEVEL_STATUS,                                   \
+                               BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_READ,         \
+                               read_blvl_status, NULL, NULL),                                      \
+        BT_GATT_CCC(blvl_status_ccc_cfg_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
 
 BT_GATT_SERVICE_DEFINE(bas_aux, BT_GATT_PRIMARY_SERVICE(BT_UUID_BAS),
                        LISTIFY(CONFIG_ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS, PERIPH_BATT_LEVEL_ATTRS,
