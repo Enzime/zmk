@@ -192,10 +192,66 @@ static void zmk_rgb_underglow_effect_swirl(void) {
 
 static int zmk_led_generate_status(void);
 
+// Fades in over the first 0.5 s and out over the last 2 s of the 10 s status display
+static int zmk_led_status_envelope(void) {
+    int16_t blend = 256;
+    if (state.status_animation_step < (500 / 25)) {
+        blend = ((state.status_animation_step * 256) / (500 / 25));
+    } else if (state.status_animation_step > (8000 / 25)) {
+        blend = 256 - (((state.status_animation_step - (8000 / 25)) * 256) / (2000 / 25));
+    }
+    if (blend < 0)
+        blend = 0;
+    if (blend > 256)
+        blend = 256;
+
+    return blend;
+}
+
+#define STATUS_PULSE DT_COMPAT_GET_ANY_STATUS_OKAY(zmk_underglow_status_pulse)
+
+#if DT_NODE_EXISTS(STATUS_PULSE)
+
+// Unlike the indicators, these pulse on every half the node is in, since `&rgb_ug RGB_STATUS`
+// also runs on peripherals
+static const uint8_t status_pulse_pixels[] = DT_PROP(STATUS_PULSE, pixels);
+#define STATUS_PULSE_COLOR DT_PROP(STATUS_PULSE, color)
+#define STATUS_PULSE_PERIOD (DT_PROP(STATUS_PULSE, period_ms) / 25)
+
+BUILD_ASSERT(STATUS_PULSE_PERIOD >= 2, "zmk,underglow-status-pulse period-ms must be >= 50");
+
+static void zmk_led_status_pulse(struct led_rgb *buffer) {
+    const struct led_rgb color = {
+        .r = (CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * ((STATUS_PULSE_COLOR >> 16) & 0xff)) / 0xff,
+        .g = (CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * ((STATUS_PULSE_COLOR >> 8) & 0xff)) / 0xff,
+        .b = (CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * (STATUS_PULSE_COLOR & 0xff)) / 0xff,
+    };
+
+    // Triangle wave from the underlying pixel to `color` and back once per period
+    int half = STATUS_PULSE_PERIOD / 2;
+    int phase = state.status_animation_step % STATUS_PULSE_PERIOD;
+    int wave = phase < half ? (phase * 256) / half : ((STATUS_PULSE_PERIOD - phase) * 256) / half;
+    if (wave > 256)
+        wave = 256;
+    int mix = (wave * zmk_led_status_envelope()) / 256;
+
+    for (int i = 0; i < ARRAY_SIZE(status_pulse_pixels); i++) {
+        uint8_t p = status_pulse_pixels[i];
+        if (p >= STRIP_NUM_PIXELS)
+            continue;
+        buffer[p].r = (color.r * mix + buffer[p].r * (256 - mix)) >> 8;
+        buffer[p].g = (color.g * mix + buffer[p].g * (256 - mix)) >> 8;
+        buffer[p].b = (color.b * mix + buffer[p].b * (256 - mix)) >> 8;
+    }
+}
+
+#endif
+
 static void zmk_led_write_pixels(void) {
     static struct led_rgb led_buffer[STRIP_NUM_PIXELS];
     int bat0;
     int blend = 0;
+    bool pulse = false;
     int reset_ext_power = 0;
 
 #if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
@@ -206,10 +262,13 @@ static void zmk_led_write_pixels(void) {
 
     if (state.status_active) {
         blend = zmk_led_generate_status();
+#if DT_NODE_EXISTS(STATUS_PULSE)
+        pulse = true;
+#endif
     }
 
-    // fast path: no status indicators, battery level OK
-    if (blend == 0 && bat0 >= 20) {
+    // fast path: no status indicators or pulse, battery level OK
+    if (blend == 0 && !pulse && bat0 >= 20) {
         led_strip_update_rgb(led_strip, pixels, STRIP_NUM_PIXELS);
         return;
     }
@@ -246,6 +305,12 @@ static void zmk_led_write_pixels(void) {
                 ((status_pixels[i].b * blend_l) >> 8) + ((pixels[i].b * blend_r) >> 8);
         }
     }
+
+#if DT_NODE_EXISTS(STATUS_PULSE)
+    if (pulse) {
+        zmk_led_status_pulse(led_buffer);
+    }
+#endif
 
     // battery below 20%, reduce LED brightness
     if (bat0 < 20) {
@@ -404,18 +469,7 @@ static int zmk_led_generate_status(void) {
         status_pixels[DT_PROP(UNDERGLOW_INDICATORS, usb_state)] = lilac;
     }
 
-    int16_t blend = 256;
-    if (state.status_animation_step < (500 / 25)) {
-        blend = ((state.status_animation_step * 256) / (500 / 25));
-    } else if (state.status_animation_step > (8000 / 25)) {
-        blend = 256 - (((state.status_animation_step - (8000 / 25)) * 256) / (2000 / 25));
-    }
-    if (blend < 0)
-        blend = 0;
-    if (blend > 256)
-        blend = 256;
-
-    return blend;
+    return zmk_led_status_envelope();
 }
 #endif // underglow_indicators exists
 

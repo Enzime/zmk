@@ -1,0 +1,22 @@
+# Copyright (c) 2020, The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: |
+  LEDs that pulse while the underglow status display (`&rgb_ug RGB_STATUS`) is shown. Unlike
+  `zmk,underglow-indicators`, this also works on split peripherals.
+
+compatible: "zmk,underglow-status-pulse"
+
+properties:
+  pixels:
+    type: array
+    required: true
+    description: LED strip indices to pulse
+  color:
+    type: int
+    required: true
+    description: Colour as 0xRRGGBB, scaled by CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX
+  period-ms:
+    type: int
+    default: 1000
+    description: Duration of one pulse
