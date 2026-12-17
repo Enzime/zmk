@@ -42,6 +42,11 @@ char *zmk_ble_active_profile_name(void);
 
 int zmk_ble_unpair_all(void);
 
+#if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
+// Whether a host is pairing and the keys typed are its passkey
+bool zmk_ble_passkey_entry_active(void);
+#endif
+
 int zmk_ble_set_device_name(char *name);
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)

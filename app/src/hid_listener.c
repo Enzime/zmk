@@ -16,6 +16,10 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <dt-bindings/zmk/hid_usage_pages.h>
 #include <zmk/endpoints.h>
 
+#if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
+#include <zmk/ble.h>
+#endif
+
 static int hid_listener_keycode_pressed(const struct zmk_keycode_state_changed *ev) {
     int err, explicit_mods_changed, implicit_mods_changed;
 
@@ -100,6 +104,15 @@ int hid_listener(const zmk_event_t *eh) {
     const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
     if (ev) {
         if (ev->state) {
+#if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
+            // Keys typing a passkey are only for the keyboard, but this listener
+            // runs before `ble.c`'s, which keeps them from the listeners after
+            // it, so the presses would reach the selected endpoint, such as USB.
+            // Releases still go out, so keys held as entry begins don't stick
+            if (zmk_ble_passkey_entry_active()) {
+                return ZMK_EV_EVENT_BUBBLE;
+            }
+#endif
             hid_listener_keycode_pressed(ev);
         } else {
             hid_listener_keycode_released(ev);

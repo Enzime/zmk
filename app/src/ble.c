@@ -621,6 +621,8 @@ static void auth_pairing_failed(struct bt_conn *conn, enum bt_security_err reaso
     }
 }
 
+bool zmk_ble_passkey_entry_active(void) { return auth_passkey_entry_conn != NULL; }
+
 #endif
 
 static void auth_cancel(struct bt_conn *conn) {
