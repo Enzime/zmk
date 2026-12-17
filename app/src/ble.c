@@ -603,6 +603,24 @@ static void auth_passkey_entry(struct bt_conn *conn) {
     auth_passkey_entry_conn = bt_conn_ref(conn);
 }
 
+// Stops taking the keys typed as a passkey
+static void passkey_entry_end(void) {
+    if (auth_passkey_entry_conn) {
+        bt_conn_unref(auth_passkey_entry_conn);
+        auth_passkey_entry_conn = NULL;
+    }
+
+    ring_buf_reset(&passkey_entries);
+}
+
+// Zephyr only calls `auth_cancel` when the host cancels, not when Escape
+// cancels, pairing times out or the host disconnects, which all fail pairing
+static void auth_pairing_failed(struct bt_conn *conn, enum bt_security_err reason) {
+    if (conn == auth_passkey_entry_conn) {
+        passkey_entry_end();
+    }
+}
+
 #endif
 
 static void auth_cancel(struct bt_conn *conn) {
@@ -611,12 +629,7 @@ static void auth_cancel(struct bt_conn *conn) {
     bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
 #if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
-    if (auth_passkey_entry_conn) {
-        bt_conn_unref(auth_passkey_entry_conn);
-        auth_passkey_entry_conn = NULL;
-    }
-
-    ring_buf_reset(&passkey_entries);
+    passkey_entry_end();
 #endif
 
     LOG_DBG("Pairing cancelled: %s", addr);
@@ -677,6 +690,9 @@ static struct bt_conn_auth_cb zmk_ble_auth_cb_display = {
 
 static struct bt_conn_auth_info_cb zmk_ble_auth_info_cb_display = {
     .pairing_complete = auth_pairing_complete,
+#if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
+    .pairing_failed = auth_pairing_failed,
+#endif
 };
 
 static void zmk_ble_ready(int err) {
