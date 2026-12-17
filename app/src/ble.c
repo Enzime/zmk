@@ -628,6 +628,29 @@ static bool pairing_allowed_for_current_profile(struct bt_conn *conn) {
             bt_addr_le_cmp(zmk_ble_active_profile_addr(), bt_conn_get_dst(conn)) == 0);
 }
 
+#if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
+
+// LE's KeyboardDisplay, which Zephyr only names in its private SMP header
+#define IO_KEYBOARD_DISPLAY 0x04
+
+// Whether a host with these capabilities pairs by passkey entry, given the
+// keyboard asks for protection from a man in the middle. NoInputNoOutput and
+// reserved values get Just Works instead, which asks the user for nothing and
+// so lets a man in the middle pair in the host's place
+static bool pairing_has_passkey(const struct bt_conn_pairing_feat *const feat) {
+    switch (feat->io_capability) {
+    case BT_IO_DISPLAY_ONLY:
+    case BT_IO_DISPLAY_YESNO:
+    case BT_IO_KEYBOARD_ONLY:
+    case IO_KEYBOARD_DISPLAY:
+        return true;
+    default:
+        return false;
+    }
+}
+
+#endif
+
 static enum bt_security_err auth_pairing_accept(struct bt_conn *conn,
                                                 const struct bt_conn_pairing_feat *const feat) {
     struct bt_conn_info info;
@@ -638,6 +661,13 @@ static enum bt_security_err auth_pairing_accept(struct bt_conn *conn,
         LOG_WRN("Rejecting pairing request to taken profile %d", active_profile);
         return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
     }
+
+#if IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY)
+    if (info.role == BT_CONN_ROLE_PERIPHERAL && !pairing_has_passkey(feat)) {
+        LOG_WRN("Rejecting pairing without a passkey, IO capability %d", feat->io_capability);
+        return BT_SECURITY_ERR_AUTH_REQUIREMENT;
+    }
+#endif
 
     return BT_SECURITY_ERR_SUCCESS;
 };
