@@ -13,7 +13,6 @@
 #include <stdio.h>
 
 #include <zephyr/settings/settings.h>
-#include <zephyr/sys/ring_buffer.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/hci.h>
@@ -43,7 +42,10 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define PASSKEY_DIGITS 6
 
 static struct bt_conn *auth_passkey_entry_conn;
-RING_BUF_DECLARE(passkey_entries, PASSKEY_DIGITS);
+// The last `PASSKEY_DIGITS` digits typed, in an array rather than a ring
+// buffer so Backspace can take the last one back
+static uint8_t passkey_digits[PASSKEY_DIGITS];
+static uint8_t passkey_digit_count;
 
 #endif /* IS_ENABLED(CONFIG_ZMK_BLE_PASSKEY_ENTRY) */
 
@@ -599,7 +601,7 @@ static void auth_passkey_entry(struct bt_conn *conn) {
     bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
     LOG_DBG("Passkey entry requested for %s", addr);
-    ring_buf_reset(&passkey_entries);
+    passkey_digit_count = 0;
     auth_passkey_entry_conn = bt_conn_ref(conn);
 }
 
@@ -610,7 +612,7 @@ static void passkey_entry_end(void) {
         auth_passkey_entry_conn = NULL;
     }
 
-    ring_buf_reset(&passkey_entries);
+    passkey_digit_count = 0;
 }
 
 // Zephyr only calls `auth_cancel` when the host cancels, not when Escape
@@ -797,14 +799,19 @@ static int zmk_ble_handle_key_user(struct zmk_keycode_state_changed *event) {
         return ZMK_EV_EVENT_HANDLED;
     }
 
-    if (key == HID_USAGE_KEY_KEYBOARD_RETURN || key == HID_USAGE_KEY_KEYBOARD_RETURN_ENTER) {
-        uint8_t digits[PASSKEY_DIGITS];
-        uint32_t count = ring_buf_get(&passkey_entries, digits, PASSKEY_DIGITS);
-
-        uint32_t passkey = 0;
-        for (int i = 0; i < count; i++) {
-            passkey = (passkey * 10) + digits[i];
+    if (key == HID_USAGE_KEY_KEYBOARD_DELETE_BACKSPACE) {
+        if (passkey_digit_count > 0) {
+            passkey_digit_count--;
         }
+        return ZMK_EV_EVENT_HANDLED;
+    }
+
+    if (key == HID_USAGE_KEY_KEYBOARD_RETURN || key == HID_USAGE_KEY_KEYBOARD_RETURN_ENTER) {
+        uint32_t passkey = 0;
+        for (int i = 0; i < passkey_digit_count; i++) {
+            passkey = (passkey * 10) + passkey_digits[i];
+        }
+        passkey_digit_count = 0;
 
         LOG_DBG("Final passkey: %d", passkey);
         bt_conn_auth_passkey_entry(auth_passkey_entry_conn, passkey);
@@ -822,13 +829,12 @@ static int zmk_ble_handle_key_user(struct zmk_keycode_state_changed *event) {
         return ZMK_EV_EVENT_HANDLED;
     }
 
-    if (ring_buf_space_get(&passkey_entries) <= 0) {
-        uint8_t discard_val;
-        ring_buf_get(&passkey_entries, &discard_val, 1);
+    if (passkey_digit_count == PASSKEY_DIGITS) {
+        memmove(passkey_digits, passkey_digits + 1, PASSKEY_DIGITS - 1);
+        passkey_digit_count--;
     }
-    ring_buf_put(&passkey_entries, &val, 1);
-    LOG_DBG("value entered: %d, digits collected so far: %d", val,
-            ring_buf_size_get(&passkey_entries));
+    passkey_digits[passkey_digit_count++] = val;
+    LOG_DBG("value entered: %d, digits collected so far: %d", val, passkey_digit_count);
 
     return ZMK_EV_EVENT_HANDLED;
 }
